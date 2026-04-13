@@ -1,0 +1,157 @@
+ARQUITECTURA DE CREACIÓN DE DOCUMENTOS
+=====================================
+
+Este módulo define la forma oficial de crear documentos de cobro
+en el sistema APRSoft.
+
+Un "Documento" puede originarse desde distintas fuentes:
+- Servicios manuales (agua, instalación, reparaciones, subsidios, etc.)
+- Consumo de medidor (lecturas, tramos, periodos)
+
+Aunque el origen sea distinto, TODOS los documentos terminan
+en la misma estructura persistente:
+- documents
+- details
+
+-------------------------------------
+PRINCIPIO FUNDAMENTAL
+-------------------------------------
+
+Document NO es un origen, es un resultado.
+
+Nunca se debe crear lógica del tipo:
+if ($document->type === ...)
+
+La lógica depende del ORIGEN del documento,
+no del modelo Document en sí.
+
+-------------------------------------
+ESTRUCTURA GENERAL
+-------------------------------------
+
+app/Services/Documents/
+│
+├── Contracts/
+│   └── DocumentBuilderInterface.php
+│
+├── Builders/
+│   ├── ServiceDocumentBuilder.php
+│   └── MeterConsumptionDocumentBuilder.php
+│
+├── Payloads/
+│   ├── ServiceDocumentPayload.php
+│   ├── ServiceItem.php
+│   └── ConsumptionDocumentPayload.php
+│
+├── DocumentPayload.php
+└── DocumentCreator.php
+
+-------------------------------------
+ROL DE CADA COMPONENTE
+-------------------------------------
+
+1) Livewire (UI)
+----------------
+- Recolecta datos desde la interfaz
+- NO calcula valores
+- NO crea documentos directamente
+- Construye un DocumentPayload
+- Llama a DocumentCreator
+
+2) DocumentPayload
+------------------
+- Es un objeto de entrada
+- NO es un modelo Eloquent
+- NO accede a base de datos
+- Contiene:
+  - el tipo de documento
+  - un payload tipado según el tipo
+
+Ejemplo:
+- SERVICE -> ServiceDocumentPayload
+- CONSUMPTION -> ConsumptionDocumentPayload
+
+3) Payloads
+-----------
+Representan los datos mínimos necesarios
+para construir un documento según su origen.
+
+ServiceDocumentPayload:
+- Contiene ítems de servicios
+- Cada ítem tiene:
+  - Service (modelo)
+  - cantidad
+
+ConsumptionDocumentPayload:
+- Contiene:
+  - Meter (modelo)
+  - periodo de consumo
+
+No se usan arrays genéricos.
+Todo es tipado y orientado a objetos.
+
+4) DocumentCreator
+------------------
+- Es el único punto donde se decide
+  qué tipo de documento se está creando
+- Selecciona el Builder correcto
+- El resto del sistema NO conoce esa decisión
+
+5) Builders
+-----------
+Cada Builder conoce UNA forma de crear documentos.
+
+ServiceDocumentBuilder:
+- Crea documentos desde servicios manuales
+- Genera details en base a servicios
+- Aplica reglas de subsidios / convenios
+
+MeterConsumptionDocumentBuilder:
+- Crea documentos desde consumo de medidor
+- Calcula consumo
+- Genera details automáticos
+
+Ambos:
+- Retornan una instancia de Document
+- NO calculan totales finales
+- NO interactúan con la UI
+
+6) Document (Modelo)
+--------------------
+- Es el resultado final
+- Los totales (neto, iva, total)
+  se calculan desde los details
+- No contiene lógica de origen
+
+-------------------------------------
+REGLAS OBLIGATORIAS
+-------------------------------------
+
+- No usar arrays crudos para construir documentos
+- No crear documentos directamente desde Livewire
+- No mezclar lógica de cálculo con UI
+- No usar ifs por tipo de documento fuera de DocumentCreator
+- Todo documento debe pasar por un Builder
+
+-------------------------------------
+ESCALABILIDAD
+-------------------------------------
+
+Para agregar un nuevo tipo de documento:
+1. Crear un nuevo Payload
+2. Crear un nuevo Builder
+3. Registrar el Builder en DocumentCreator
+
+No se modifica código existente.
+
+-------------------------------------
+RESUMEN
+-------------------------------------
+
+Livewire -> DocumentPayload -> DocumentCreator -> Builder -> Document
+
+Esta arquitectura permite:
+- Escalar tipos de documentos
+- Mantener lógica clara
+- Integrar DTE sin romper el sistema
+- Mantener el dominio limpio

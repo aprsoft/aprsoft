@@ -1,0 +1,266 @@
+INTEGRACIÓN DTE – OPENFACTURA
+SISTEMA DE GESTIÓN DE AGUA POTABLE RURAL (APR)
+================================================
+
+Document
+   ↓
+DteManager
+   ↓
+DteProvider (interface)
+   ↓
+OpenFacturaService
+   ↓
+OpenFacturaPayloadMapper
+   ↓
+Proveedor DTE
+   ↓
+DteResponse
+
+
+
+DteManager: Esta clase es el punto de entrada del proceso de emisión de DTE.
+Funciones:
+
+* Recibe un Document completamente armado.
+* Orquesta el flujo de emisión.
+* Selecciona el proveedor DTE correspondiente.
+* Ejecuta la emisión y maneja el resultado (DteResponse).
+
+DteProvider (Contrato / Interface): Define el contrato que deben cumplir todos los proveedores de DTE.
+Funciones:
+
+* Establece el método emit(Document $document): DteResponse.
+* Permite intercambiar proveedores sin afectar el resto del sistema.
+
+OpenFacturaService: Implementación concreta del proveedor DTE usando la API de OpenFactura.
+Funciones:
+
+* Recibe el Document.
+* Delegar el mapeo del documento a un payload compatible.
+* Enviar el DTE vía HTTP a OpenFactura.
+* Interpretar la respuesta y normalizarla en un DteResponse.
+
+OpenFacturaPayloadMapper: Transforma el modelo de dominio (Document) en el formato requerido por OpenFactura.
+Funciones:
+
+* Mapear datos del emisor desde la base de datos (Company).
+* Mapear datos del receptor (Customer).
+* Construir encabezado, detalle, descuentos y subtotales del DTE.
+* Retornar un array listo para ser enviado.
+
+Document (Modelo de Dominio): Representa el Documento Tributario Electrónico dentro del sistema.
+Funciones:
+
+* Contener toda la información necesaria para emitir un DTE.
+
+  * Empresa emisora (Company)
+  * Cliente receptor (Customer)
+  * Detalles y líneas (Details)
+  * Tipo de documento (TypeDocument)
+  * Totales y fechas
+* Ser la única fuente de verdad del negocio.
+
+Company: Representa al emisor del DTE.
+Funciones:
+
+* Almacenar datos legales y tributarios del emisor (RUT, Razón social, Giro, Dirección, Acteco, Credenciales del proveedor DTE).
+* Permitir multiempresa real en entornos tenancy.
+
+DteResponse (Value Object): Normaliza la respuesta de cualquier proveedor DTE.
+Funciones:
+
+* Indicar si la emisión fue aceptada o rechazada.
+* Exponer folio, trackId, warnings y errores.
+* Encapsular la respuesta cruda del proveedor.
+
+
+******************************************************************************************************************************************************
+******************************************************************************************************************************************************
+
+
+
+
+
+Este documento describe la arquitectura inicial y las decisiones técnicas
+adoptadas para la integración de emisión de Documentos Tributarios Electrónicos
+(DTE) mediante la API de OpenFactura (Haulmer), utilizando Laravel y un enfoque
+orientado a dominio.
+
+------------------------------------------------
+1. OBJETIVO DE LA INTEGRACIÓN
+------------------------------------------------
+
+El objetivo es permitir la emisión de DTE a partir de un objeto de dominio
+(Document), asegurando:
+
+- Desacoplamiento entre el sistema y el proveedor de facturación
+- Trazabilidad de documentos aceptados y rechazados
+- Posibilidad de cambiar de proveedor DTE sin reescribir el sistema
+- Base sólida para manejo de errores, reintentos, colas y auditoría
+
+------------------------------------------------
+2. PRINCIPIO CLAVE DE DISEÑO
+------------------------------------------------
+
+El dominio del sistema (Document, Customer, Detail, etc.) NO conoce:
+
+- APIs externas
+- Payloads JSON
+- HTTP
+- Headers
+- Tokens
+
+Toda integración externa vive en una capa de infraestructura separada.
+
+Regla principal:
+
+    El dominio trabaja con objetos.
+    La infraestructura traduce a arrays / JSON.
+
+------------------------------------------------
+3. CONTRATO DE INTEGRACIÓN (INTERFACE)
+------------------------------------------------
+
+Archivo:
+app/Services/Dte/Contracts/DteProvider.php
+
+La interface DteProvider define el contrato que debe cumplir cualquier proveedor
+de DTE (OpenFactura, Nubox, mock para tests, etc.).
+
+Método definido:
+
+- emit(Document $document): DteResponse
+
+Esto permite que el sistema dependa de una abstracción y no de una
+implementación concreta.
+
+------------------------------------------------
+4. VALUE OBJECT DE RESPUESTA
+------------------------------------------------
+
+Archivo:
+app/Services/Dte/ValueObjects/DteResponse.php
+
+La clase DteResponse encapsula el resultado de la emisión:
+
+- accepted: indica si el DTE fue aceptado o rechazado
+- trackId: identificador entregado por el proveedor
+- message: mensaje de error o información
+- raw: respuesta completa del proveedor (para auditoría)
+
+Esto evita el uso de arrays ambiguos y centraliza el manejo del resultado.
+
+------------------------------------------------
+5. MAPPER DE PAYLOAD
+------------------------------------------------
+
+Archivo:
+app/Services/Dte/Mappers/OpenFacturaPayloadMapper.php
+
+Responsabilidad:
+
+- Convertir un objeto Document del dominio en el payload requerido
+  por la API de OpenFactura.
+
+Este mapper es el ÚNICO lugar donde se conoce la estructura esperada
+por OpenFactura.
+
+Si el proveedor cambia su formato, solo se modifica este archivo.
+
+------------------------------------------------
+6. SERVICIO DE INFRAESTRUCTURA (OPENFACTURA)
+------------------------------------------------
+
+Archivo:
+app/Services/Dte/Providers/OpenFacturaService.php
+
+Responsabilidad:
+
+- Implementar la interface DteProvider
+- Realizar la llamada HTTP real a OpenFactura
+- Enviar el payload mapeado
+- Convertir la respuesta HTTP en un DteResponse
+
+Este servicio NO:
+- Cambia estados del Document
+- Decide lógica de negocio
+- Maneja transacciones
+
+------------------------------------------------
+7. ORQUESTADOR (DteManager)
+------------------------------------------------
+
+Archivo:
+app/Services/Dte/Managers/DteManager.php
+
+Responsabilidad:
+
+- Actuar como punto único de entrada para la emisión de DTE
+- Delegar la emisión al proveedor configurado
+- Futuro lugar para:
+  - reintentos
+  - colas
+  - logging
+  - métricas
+  - manejo de errores avanzados
+
+El resto del sistema NUNCA llama directamente al proveedor.
+
+------------------------------------------------
+8. INYECCIÓN DE DEPENDENCIAS (LARAVEL)
+------------------------------------------------
+
+Archivo:
+app/Providers/AppServiceProvider.php
+
+Se registra el binding:
+
+    DteProvider → OpenFacturaService
+
+Esto permite que Laravel inyecte automáticamente el proveedor correcto
+cuando una clase solicita un DteProvider.
+
+------------------------------------------------
+9. FLUJO DE EMISIÓN
+------------------------------------------------
+
+1. El sistema crea o obtiene un Document (estado: draft / pending)
+2. Se llama al DteManager con el Document
+3. El DteManager delega la emisión al DteProvider
+4. El proveedor emite el DTE vía API
+5. Se retorna un DteResponse
+6. El dominio decide:
+   - marcar el documento como aceptado
+   - marcarlo como rechazado
+
+El documento EXISTE siempre, incluso si es rechazado.
+
+------------------------------------------------
+10. BENEFICIOS DE ESTA ARQUITECTURA
+------------------------------------------------
+
+- Bajo acoplamiento
+- Alta mantenibilidad
+- Fácil testing (con proveedores fake)
+- Auditoría completa
+- Preparado para múltiples proveedores DTE
+- Alineado con buenas prácticas de arquitectura limpia
+
+------------------------------------------------
+11. ESTADO ACTUAL
+------------------------------------------------
+
+Esta implementación es el punto de inicio mínimo funcional.
+
+Aún no incluye:
+- Manejo avanzado de errores por código SII
+- Reintentos automáticos
+- Colas (Jobs)
+- Tests automatizados
+- Control de estados con enums
+
+Estos aspectos se implementarán en los siguientes pasos.
+
+------------------------------------------------
+FIN DEL DOCUMENTO
+------------------------------------------------
